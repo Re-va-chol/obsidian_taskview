@@ -1106,3 +1106,41 @@
 }
 .task-board-sortable-stat-row { transition: background-color 120ms ease, opacity 120ms ease; }
 .task-board-sortable-stat-row.is-drag-over { border-color: var(--interactive-accent); }
+
+
+/* v0.7.0 Jobs: plain, read-only historical log and tag-stat filter */
+.task-modal-history-plain {
+  display: block;
+  padding: 14px 16px;
+  min-height: 150px;
+  height: 320px;
+  max-height: 320px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-secondary);
+}
+.task-modal-history-text {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-text);
+  font-size: 0.88rem;
+  line-height: 1.65;
+}
+.task-stats-task-filter-header {
+  min-width: 150px;
+  vertical-align: middle;
+}
+.task-stats-metric-filter {
+  display: block;
+  width: 100%;
+  max-width: 180px;
+  margin-top: 6px;
+  font-size: 0.78rem;
+}

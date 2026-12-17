@@ -183,17 +183,29 @@ function normalizeSettings(raw: Partial<TaskBoardSettings> | null | undefined): 
     backgroundBlur: safePositiveInt(Number(settings.backgroundBlur), defaults.backgroundBlur, 0, 12),
     properties: properties.length > 0 ? properties : defaults.properties,
     tags: uniqueStrings(settings.tags).length > 0 ? uniqueStrings(settings.tags) : defaults.tags,
-    metrics: Array.isArray(settings.metrics)
-      ? settings.metrics
-          .map((metric, index) => ({
+    metrics: (() => {
+      const configured = Array.isArray(settings.metrics)
+        ? settings.metrics.map((metric, index) => ({
             id: String(metric?.id ?? `metric-${index + 1}`),
             name: String(metric?.name ?? '').trim() || `指标 ${index + 1}`,
-          }))
-          .filter((metric) => metric.name)
-      : defaults.metrics,
+          })).filter((metric) => metric.name)
+        : defaults.metrics.map((metric) => ({ ...metric }));
+      if (!configured.some((metric) => metric.name.trim() === '暂停')) {
+        const id = configured.some((metric) => metric.id === 'paused') ? 'paused-task' : 'paused';
+        configured.push({ id, name: '暂停' });
+      }
+      if (!configured.some((metric) => metric.name.trim() === '监控')) {
+        const id = configured.some((metric) => metric.id === 'monitor') ? 'monitor-task' : 'monitor';
+        configured.push({ id, name: '监控' });
+      }
+      return configured;
+    })(),
     statsColumns: (() => {
       const availableTags = uniqueStrings(settings.tags).length > 0 ? uniqueStrings(settings.tags) : defaults.tags;
-      const availableMetrics = Array.isArray(settings.metrics) ? settings.metrics.map((metric) => String(metric?.id ?? '')).filter(Boolean) : defaults.metrics.map((metric) => metric.id);
+      const configuredMetrics = Array.isArray(settings.metrics) ? settings.metrics.map((metric, index) => ({ id: String(metric?.id ?? `metric-${index + 1}`), name: String(metric?.name ?? '').trim() })) : defaults.metrics;
+      if (!configuredMetrics.some((metric) => metric.name === '暂停')) configuredMetrics.push({ id: configuredMetrics.some((metric) => metric.id === 'paused') ? 'paused-task' : 'paused', name: '暂停' });
+      if (!configuredMetrics.some((metric) => metric.name === '监控')) configuredMetrics.push({ id: configuredMetrics.some((metric) => metric.id === 'monitor') ? 'monitor-task' : 'monitor', name: '监控' });
+      const availableMetrics = configuredMetrics.map((metric) => metric.id).filter(Boolean);
       const available = new Set([...availableTags.map((tag) => `tag:${tag}`), ...availableMetrics.map((id) => `metric:${id}`)]);
       const raw = uniqueStrings(settings.statsColumns);
       const migrated = raw.map((id) => {
@@ -600,7 +612,7 @@ class TaskBoardSettingTab extends PluginSettingTab {
     const container = this.containerEl;
     container.empty();
 
-    container.createEl('h2', { text: 'Task Board 设置' });
+    container.createEl('h2', { text: 'Jobs 设置' });
 
     container.createEl('h3', { text: '任务界面' });
 
@@ -914,12 +926,14 @@ class TaskBoardSettingTab extends PluginSettingTab {
 }
 
 class TaskBoardView extends ItemView {
+  private boardMode: 'active' | 'paused' | 'monitor' = 'active';
+
   constructor(leaf: WorkspaceLeaf, private readonly plugin: TaskBoardPlugin) {
     super(leaf);
   }
 
   getViewType(): string { return VIEW_TYPE_TASK_BOARD; }
-  getDisplayText(): string { return '任务看板'; }
+  getDisplayText(): string { return 'Jobs'; }
   getIcon(): string { return 'layout-dashboard'; }
 
   async onOpen(): Promise<void> { this.render(); }
@@ -936,9 +950,17 @@ class TaskBoardView extends ItemView {
 
     const header = root.createDiv({ cls: 'task-board-header' });
     const headerText = header.createDiv({ cls: 'task-board-header-text' });
-    headerText.createEl('h2', { text: '任务看板', cls: 'task-board-heading' });
+    const modeTitle = this.boardMode === 'paused' ? '暂停任务' : this.boardMode === 'monitor' ? '监控任务' : 'Jobs';
+    headerText.createEl('h2', { text: modeTitle, cls: 'task-board-heading' });
+    const pausedMetric = this.plugin.data.settings.metrics.find((metric) => metric.name.trim() === '暂停');
+    const monitorMetric = this.plugin.data.settings.metrics.find((metric) => metric.name.trim() === '监控');
+    const isPaused = (task: Task): boolean => Boolean(pausedMetric && task.metrics[pausedMetric.id]);
+    const isMonitored = (task: Task): boolean => Boolean(monitorMetric && task.metrics[monitorMetric.id]);
+    const modeTasks = this.plugin.data.tasks.filter((task) => this.boardMode === 'paused' ? isPaused(task) : this.boardMode === 'monitor' ? (!isPaused(task) && isMonitored(task)) : (!isPaused(task) && !isMonitored(task)));
+    const visibleCount = modeTasks.filter((task) => task.visibleOnBoard).length;
+    const modeLabel = this.boardMode === 'paused' ? '暂停' : this.boardMode === 'monitor' ? '监控' : '开发中';
     headerText.createDiv({
-      text: `${this.plugin.data.tasks.length} 个任务 · ${columns} × ${rows} 看板`,
+      text: `${visibleCount} 个${modeLabel}任务 · ${columns} × ${rows} 看板`,
       cls: 'task-board-subtitle',
     });
 
@@ -952,6 +974,19 @@ class TaskBoardView extends ItemView {
     const allTasksButton = actions.createEl('button', { text: '显示所有任务', cls: 'task-board-secondary-button' });
     allTasksButton.addEventListener('click', () => new AllTasksModal(this.app, this.plugin).open());
 
+    if (this.boardMode !== 'paused') {
+      const pauseButton = actions.createEl('button', { text: '显示暂停中任务', cls: 'task-board-secondary-button' });
+      pauseButton.addEventListener('click', () => { this.boardMode = 'paused'; this.render(); });
+    }
+    if (this.boardMode !== 'monitor') {
+      const monitorButton = actions.createEl('button', { text: '显示监控任务', cls: 'task-board-secondary-button' });
+      monitorButton.addEventListener('click', () => { this.boardMode = 'monitor'; this.render(); });
+    }
+    if (this.boardMode !== 'active') {
+      const activeButton = actions.createEl('button', { text: '显示开发中任务', cls: 'task-board-secondary-button' });
+      activeButton.addEventListener('click', () => { this.boardMode = 'active'; this.render(); });
+    }
+
     const addButton = actions.createEl('button', { text: '+ 新建任务', cls: 'task-board-add-button' });
     addButton.addEventListener('click', () => void this.plugin.createAndOpenTask());
 
@@ -960,7 +995,7 @@ class TaskBoardView extends ItemView {
     grid.style.setProperty('--task-rows', String(rows));
     grid.style.setProperty('--task-gap', `${this.plugin.data.settings.cardGap}px`);
 
-    const visibleTasks = this.plugin.data.tasks
+    const visibleTasks = modeTasks
       .filter((task) => task.visibleOnBoard)
       .slice(0, cardCapacity);
 
@@ -1206,12 +1241,14 @@ class TaskModal extends Modal {
     logsHeader.createDiv({ text: '任务日志', cls: 'task-modal-section-title' });
     logsHeader.createDiv({ text: '按编辑时间由远到近排列', cls: 'task-modal-section-hint' });
 
-    const logs = container.createDiv({ cls: 'task-modal-logs' });
+    const logs = container.createDiv({ cls: 'task-modal-logs task-modal-history-plain' });
     const sortedLogs = [...task.logs].sort((a, b) => a.editedAt - b.editedAt);
     if (sortedLogs.length === 0) {
-      logs.createDiv({ text: '暂无日志。', cls: 'task-modal-empty-logs' });
+      logs.createDiv({ text: '暂无历史日志。', cls: 'task-modal-empty-logs' });
+    } else {
+      const historyText = sortedLogs.map((log) => `${formatDate(log.editedAt)}: ${log.content}`).join('\n\n');
+      logs.createEl('pre', { text: historyText, cls: 'task-modal-history-text' });
     }
-    sortedLogs.forEach((log) => this.renderLog(logs, log, draftLogStatuses));
 
     const addLogBox = container.createDiv({ cls: 'task-modal-add-log' });
     addLogBox.createDiv({ text: '新增日志', cls: 'task-modal-section-label' });
@@ -1769,6 +1806,7 @@ class TextInputModal extends Modal {
 
 class StatsView extends ItemView {
   activeTab = 'tags';
+  selectedTagMetricFilter = ''; 
   constructor(leaf, plugin) { super(leaf); this.plugin = plugin; }
   getViewType() { return VIEW_TYPE_STATS; }
   getDisplayText() { return '任务统计'; }
@@ -1785,7 +1823,7 @@ class StatsView extends ItemView {
     ht.createEl('h2', { text: '任务统计', cls: 'task-board-heading' });
     ht.createDiv({ text: '按任务标签或任务指标查看统计结果。', cls: 'task-board-subtitle' });
     const sb = header.createEl('button', { text: '打开设置', cls: 'task-board-secondary-button' });
-    sb.addEventListener('click', () => new Notice('请打开 设置 → 第三方插件 → Task Board'));
+    sb.addEventListener('click', () => new Notice('请打开 设置 → 第三方插件 → Jobs'));
 
     const tabs = root.createDiv({ cls: 'task-stats-tabs' });
     const t = tabs.createEl('button', { text: '任务标签', cls: `task-stats-tab${this.activeTab === 'tags' ? ' is-active' : ''}` });
@@ -1800,14 +1838,24 @@ class StatsView extends ItemView {
   private renderDimensionTable(root: HTMLElement, dimensions: Array<{ id: string; name: string }>, isMetric: boolean): void {
     const table = root.createEl('table', { cls: 'task-stats-table' });
     const head = table.createEl('thead').createEl('tr');
-    head.createEl('th', { text: '任务' });
+    const taskHeader = head.createEl('th', { cls: 'task-stats-task-filter-header' });
+    taskHeader.createSpan({ text: '任务' });
+    let filteredTasks = [...this.plugin.data.tasks];
+    if (!isMetric) {
+      const filter = taskHeader.createEl('select', { cls: 'task-stats-metric-filter', attr: { 'aria-label': '按任务指标筛选' } });
+      filter.createEl('option', { value: '', text: '全部任务' });
+      this.plugin.data.settings.metrics.forEach((metric) => filter.createEl('option', { value: metric.id, text: metric.name }));
+      filter.value = this.selectedTagMetricFilter;
+      if (filter.value) filteredTasks = filteredTasks.filter((task) => Boolean(task.metrics[filter.value]));
+      filter.addEventListener('change', () => { this.selectedTagMetricFilter = filter.value; this.render(); });
+    }
     dimensions.forEach((dimension) => head.createEl('th', { text: dimension.name }));
 
     const body = table.createEl('tbody');
     const totals = new Map<string, number>();
     dimensions.forEach((dimension) => totals.set(dimension.id, 0));
 
-    this.plugin.data.tasks.forEach((task) => {
+    filteredTasks.forEach((task) => {
       const tr = body.createEl('tr');
       tr.createEl('td', { text: task.title, cls: 'task-stats-task-name' });
       dimensions.forEach((dimension) => {
@@ -1818,7 +1866,7 @@ class StatsView extends ItemView {
       });
     });
 
-    if (!this.plugin.data.tasks.length) {
+    if (!filteredTasks.length) {
       const td = body.createEl('td', { text: '暂无任务。' });
       td.colSpan = Math.max(1, dimensions.length + 1);
     }

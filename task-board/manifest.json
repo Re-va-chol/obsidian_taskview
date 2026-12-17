@@ -1,9 +1,9 @@
 {
   "id": "task-board",
-  "name": "Task Board",
-  "version": "0.6.6",
+  "name": "Jobs",
+  "version": "0.7.1",
   "minAppVersion": "1.0.0",
-  "description": "Build a configurable task board with metadata, logs, memo topics, statistics, and per-task background images.",
+  "description": "Jobs task management board with active, paused, and monitored task views, task logs, memo topics, and statistics.",
   "author": "Qihao",
   "isDesktopOnly": false
 }
